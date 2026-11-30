@@ -8,7 +8,7 @@ replace github.com/masterzen/winrm => github.com/willemm/winrm v0.0.5
 
 require (
 	github.com/Masterminds/sprig/v3 v3.3.0
-	github.com/go-logr/logr v1.4.3
+	github.com/go-logr/logr v1.4.4
 	github.com/google/uuid v1.6.0
 	github.com/hirochachacha/go-smb2 v1.1.0
 	github.com/masterzen/winrm v0.0.0-20250927112105-5f8e6c707321
