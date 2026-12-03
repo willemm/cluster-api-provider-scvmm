@@ -540,6 +540,12 @@ func vmNeedsCloudInit(ciPath string, scvmmMachine *infrav1.ScvmmMachine, vm VMRe
 		}
 	}
 	if ciPath == "" {
+		for _, nw := range scvmmMachine.Spec.Networking.Devices {
+			// If any network setup is partial, don't pre-add cloud-init
+			if nw.IPAddresses == nil && (nw.Nameservers != nil || nw.SearchDomains != nil || nw.Gateway != "") {
+				return false
+			}
+		}
 		return true
 	}
 	ciBase := baseName(ciPath)
@@ -807,7 +813,7 @@ func vmNeedsExpandDisks(scvmmMachine *infrav1.ScvmmMachine, vm VMResult) bool {
 	return false
 }
 
-// Check if the vm has ViortualNetworkAdapters that need to heva a staticippool set
+// Check if the vm has VirtualNetworkAdapters that need to have a staticippool set
 // (Assume this is the case when the spec has a static ip pool
 // but the networkdevice doesn't have an IP address set)
 func vmNeedsStaticAddresses(scvmmMachine *infrav1.ScvmmMachine, vm VMResult) bool {
