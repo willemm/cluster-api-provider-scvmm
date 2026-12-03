@@ -391,7 +391,9 @@ func (r *ScvmmMachineReconciler) getVM(ctx context.Context, scvmmMachine *infrav
 		// Sanity check
 		return VMResult{}, fmt.Errorf("GetVM returned VM with different ID (%s <> %s)", vm.Id, scvmmMachine.Spec.Id)
 	}
-	scvmmMachine.Spec.ProviderID = "scvmm://" + string(scvmmMachine.UID)
+	if scvmmMachine.Spec.ProviderID == "" {
+		scvmmMachine.Spec.ProviderID = "scvmm://" + string(scvmmMachine.UID)
+	}
 	if vm.Status == "Running" {
 		scvmmMachine.Status.Initialization.Provisioned = true
 	}
@@ -498,7 +500,9 @@ func (r *ScvmmMachineReconciler) createVM(ctx context.Context, scvmmMachine *inf
 
 	log.V(1).Info("Fill in status")
 	scvmmMachine.Spec.VMName = vmName
-	scvmmMachine.Spec.ProviderID = "scvmm://" + string(scvmmMachine.UID)
+	if scvmmMachine.Spec.ProviderID == "" {
+		scvmmMachine.Spec.ProviderID = "scvmm://" + string(scvmmMachine.UID)
+	}
 	scvmmMachine.Spec.Id = vm.Id
 	scvmmMachine.Status.VMStatus = vm.Status
 	scvmmMachine.Status.BiosGuid = vm.BiosGuid
