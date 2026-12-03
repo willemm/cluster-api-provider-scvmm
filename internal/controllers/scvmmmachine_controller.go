@@ -275,7 +275,28 @@ func (r *ScvmmMachineReconciler) reconcileNormal(ctx context.Context, cluster *c
 		return ctrl.Result{}, err
 	}
 	if vm.Id == "" {
-		return r.createVM(ctx, scvmmMachine)
+		ciPath := ""
+		if vmNeedsCloudInit("", scvmmMachine, VMResult{}) {
+			log.V(1).Info("Get provider")
+			provider, err := getProvider(scvmmMachine.Spec.ProviderRef)
+			if err != nil {
+				log.Error(err, "Failed to get provider")
+				return r.patchReasonCondition(ctx, scvmmMachine, 0, err, VmCreated, ProviderNotAvailableReason, "")
+			}
+			// Only support scsi vhdx for adding on creation
+			if provider.CloudInit.DeviceType == "scsi" {
+				ciPath, err = cloudInitPath(ctx, provider, scvmmMachine)
+				if err != nil {
+					log.Error(err, "Failed to get cloud init path")
+					return r.patchReasonCondition(ctx, scvmmMachine, 0, err, VmCreated, ProviderNotAvailableReason, "")
+				}
+				res, err := r.addCloudInitToVM(ctx, cluster, machine, provider, scvmmMachine, VMResult{}, ciPath)
+				if err != nil {
+					return res, err
+				}
+			}
+		}
+		return r.createVM(ctx, scvmmMachine, ciPath)
 	}
 
 	if err := r.vmUpdatePersistentDisks(ctx, scvmmMachine, vm); err != nil {
@@ -324,7 +345,7 @@ func (r *ScvmmMachineReconciler) reconcileNormal(ctx context.Context, cluster *c
 
 		ciPath, err := cloudInitPath(ctx, provider, scvmmMachine)
 		if err != nil {
-			log.Error(err, "Failed to get provider")
+			log.Error(err, "Failed to get cloud init path")
 			return r.patchReasonCondition(ctx, scvmmMachine, 0, err, VmCreated, ProviderNotAvailableReason, "")
 		}
 		if vmNeedsCloudInit(ciPath, scvmmMachine, vm) {
@@ -389,7 +410,7 @@ func (r *ScvmmMachineReconciler) getVMIDsByName(ctx context.Context, providerRef
 	return result.VMIDs, nil
 }
 
-func (r *ScvmmMachineReconciler) createVM(ctx context.Context, scvmmMachine *infrav1.ScvmmMachine) (ctrl.Result, error) {
+func (r *ScvmmMachineReconciler) createVM(ctx context.Context, scvmmMachine *infrav1.ScvmmMachine, ciPath string) (ctrl.Result, error) {
 	log := ctrl.LoggerFrom(ctx)
 	spec := scvmmMachine.Spec
 	vmName := spec.VMName
@@ -447,7 +468,7 @@ func (r *ScvmmMachineReconciler) createVM(ctx context.Context, scvmmMachine *inf
 			memoryBuffer = *spec.DynamicMemory.BufferPercentage
 		}
 	}
-	vm, err := sendWinrmCommand(log, spec.ProviderRef, "CreateVM -Cloud '%s' -HostGroup '%s' -VMName '%s' -VMTemplate '%s' -Memory %d -MemoryMin %d -MemoryMax %d -MemoryBuffer %d -CPUCount %d -Disks '%s' -NetworkDevices '%s' -FibreChannel '%s' -HardwareProfile '%s' -OperatingSystem '%s' -AvailabilitySet '%s' -VMOptions '%s'",
+	vm, err := sendWinrmCommand(log, spec.ProviderRef, "CreateVM -Cloud '%s' -HostGroup '%s' -VMName '%s' -VMTemplate '%s' -Memory %d -MemoryMin %d -MemoryMax %d -MemoryBuffer %d -CPUCount %d -Disks '%s' -NetworkDevices '%s' -FibreChannel '%s' -HardwareProfile '%s' -OperatingSystem '%s' -AvailabilitySet '%s' -VMOptions '%s' -CIPath '%s'",
 		escapeSingleQuotes(spec.Cloud),
 		escapeSingleQuotes(spec.HostGroup),
 		escapeSingleQuotes(vmName),
@@ -464,6 +485,7 @@ func (r *ScvmmMachineReconciler) createVM(ctx context.Context, scvmmMachine *inf
 		escapeSingleQuotes(spec.OperatingSystem),
 		escapeSingleQuotes(spec.AvailabilitySet),
 		escapeSingleQuotes(string(optionsjson)),
+		escapeSingleQuotes(ciPath),
 	)
 	if err != nil {
 		return r.patchReasonCondition(ctx, scvmmMachine, 0, err, VmCreated, VmFailedReason, "Failed to create vm")
@@ -509,6 +531,9 @@ func vmNeedsCloudInit(ciPath string, scvmmMachine *infrav1.ScvmmMachine, vm VMRe
 		if scvmmMachine.Spec.Bootstrap.DataSecretName == nil {
 			return false
 		}
+	}
+	if ciPath == "" {
+		return true
 	}
 	ciBase := baseName(ciPath)
 	for _, iso := range vm.ISOs {
@@ -896,9 +921,12 @@ func (r *ScvmmMachineReconciler) addCloudInitToVM(ctx context.Context, cluster *
 		return r.patchReasonCondition(ctx, scvmmMachine, 0, err, VmCreated, WaitingForBootstrapDataReason, "Failed to get bootstrap data")
 	}
 	log.V(1).Info("Create cloudinit")
-	if err := writeCloudInit(log, scvmmMachine, provider, vm.VMId, ciPath, bootstrapData, metaData, networkConfig); err != nil {
+	if err := writeCloudInit(log, scvmmMachine, provider, string(scvmmMachine.UID), ciPath, bootstrapData, metaData, networkConfig); err != nil {
 		log.Error(err, "failed to create cloud init")
 		return r.patchReasonCondition(ctx, scvmmMachine, 0, err, VmCreated, WaitingForBootstrapDataReason, "Failed to create cloud init data")
+	}
+	if vm.VMId == "" {
+		return ctrl.Result{}, nil
 	}
 	conditions.Set(scvmmMachine, metav1.Condition{
 		Status:  metav1.ConditionFalse,

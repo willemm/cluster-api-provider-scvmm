@@ -1,4 +1,4 @@
-param($cloud, $hostgroup, $vmname, $vmtemplate, [int]$memory, [int]$memorymin, [int]$memorymax, [int]$memorybuffer, [int]$cpucount, $disks, $networkdevices, $fibrechannel, $hardwareprofile, $operatingsystem, $availabilityset, $vmoptions)
+param($cloud, $hostgroup, $vmname, $vmtemplate, [int]$memory, [int]$memorymin, [int]$memorymax, [int]$memorybuffer, [int]$cpucount, $disks, $networkdevices, $fibrechannel, $hardwareprofile, $operatingsystem, $availabilityset, $vmoptions, $cipath)
 try {
   $JobGroupID = [GUID]::NewGuid().ToString()
   $disklist = $disks | ConvertFrom-Json
@@ -32,6 +32,22 @@ try {
       if (-not $disklist[$lun].vmHost) {
         CreateVHD -disk $disklist[$lun] -lun $lun -generation $generation -JobGroup $JobGroupID
       }
+    }
+
+    if ($cipath) {
+      $shr = Get-SCLibraryShare | ?{ $cipath.StartsWith($_.Path) } | select -first 1
+      if (-not $shr) {
+	throw "Library share containing $cipath not found"
+      }
+      $pdir = split-path ($cipath.Remove(0,$shr.Path.length+1))
+      Read-SCLibraryShare -LibraryShare $shr -Path $pdir | out-null
+      $vhd = Get-SCVirtualHardDisk | Where-Object { $_.SharePath -eq $cipath } | select -first 1
+      if (-not $vhd) {
+	throw "VirtualHardDisk $cipath not found"
+      }
+      New-SCVirtualDiskDrive -VirtualHardDisk $vhd -Filename "cloud-init" -VolumeType 'None' -Fixed -JobGroup $JobGroupID -SCSI -Bus 0 -LUN 62
+
+      Remove-SCVirtualHardDisk -VirtualHardDisk $vhd -RunAsynchronously | out-null
     }
 
     $VMTemplateObj = New-SCVMTemplate -Name "Temporary Template $JobGroupID" -Generation $generation -HardwareProfile $HardwareProfile -JobGroup $JobGroupID -OperatingSystem $LinuxOS -NoCustomization -ErrorAction Stop
