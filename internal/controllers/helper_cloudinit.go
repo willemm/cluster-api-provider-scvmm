@@ -50,19 +50,19 @@ type CloudInitFilesystemHandler func(io.WriterAt, []CloudInitFile, int) (int, er
 type CloudInitDeviceHandler func(io.WriterAt, CloudInitFilesystemHandler, []CloudInitFile) error
 
 type CloudInitNetworkData struct {
-	Version   int                          `json:"version"`
-	Ethernets map[string]CloudInitEthernet `json:"ethernets"`
+	Version   int                          `yaml:"version"`
+	Ethernets map[string]CloudInitEthernet `yaml:"ethernets"`
 }
 
 type CloudInitEthernet struct {
-	Addresses   []string            `json:"addresses,omitempty"`
-	Gateway4    string              `json:"gateway4,omitempty"`
-	Nameservers CloudInitNameserver `json:"nameservers,omitempty"`
+	Addresses   []string            `yaml:"addresses,omitempty"`
+	Gateway4    string              `yaml:"gateway4,omitempty"`
+	Nameservers CloudInitNameserver `yaml:"nameservers,omitempty"`
 }
 
 type CloudInitNameserver struct {
-	Addresses []string `json:"addresses"`
-	Search    []string `json:"search,omitempty"`
+	Addresses []string `yaml:"addresses"`
+	Search    []string `yaml:"search,omitempty"`
 }
 
 var cloudInitDeviceTypeExtensions = map[string]string{

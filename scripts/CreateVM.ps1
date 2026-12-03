@@ -45,9 +45,7 @@ try {
       if (-not $vhd) {
 	throw "VirtualHardDisk $cipath not found"
       }
-      New-SCVirtualDiskDrive -VirtualHardDisk $vhd -Filename "cloud-init" -VolumeType 'None' -Fixed -JobGroup $JobGroupID -SCSI -Bus 0 -LUN 62
-
-      Remove-SCVirtualHardDisk -VirtualHardDisk $vhd -RunAsynchronously | out-null
+      New-SCVirtualDiskDrive -VirtualHardDisk $vhd -Filename "cloud-init" -VolumeType 'None' -JobGroup $JobGroupID -SCSI -Bus 0 -LUN 62
     }
 
     $VMTemplateObj = New-SCVMTemplate -Name "Temporary Template $JobGroupID" -Generation $generation -HardwareProfile $HardwareProfile -JobGroup $JobGroupID -OperatingSystem $LinuxOS -NoCustomization -ErrorAction Stop
