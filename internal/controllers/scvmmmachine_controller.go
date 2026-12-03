@@ -275,28 +275,7 @@ func (r *ScvmmMachineReconciler) reconcileNormal(ctx context.Context, cluster *c
 		return ctrl.Result{}, err
 	}
 	if vm.Id == "" {
-		ciPath := ""
-		if vmNeedsCloudInit("", scvmmMachine, VMResult{}) {
-			log.V(1).Info("Get provider")
-			provider, err := getProvider(scvmmMachine.Spec.ProviderRef)
-			if err != nil {
-				log.Error(err, "Failed to get provider")
-				return r.patchReasonCondition(ctx, scvmmMachine, 0, err, VmCreated, ProviderNotAvailableReason, "")
-			}
-			// Only support scsi vhdx for adding on creation
-			if provider.CloudInit.DeviceType == "scsi" {
-				ciPath, err = cloudInitPath(ctx, provider, scvmmMachine)
-				if err != nil {
-					log.Error(err, "Failed to get cloud init path")
-					return r.patchReasonCondition(ctx, scvmmMachine, 0, err, VmCreated, ProviderNotAvailableReason, "")
-				}
-				res, err := r.addCloudInitToVM(ctx, cluster, machine, provider, scvmmMachine, VMResult{}, ciPath)
-				if err != nil {
-					return res, err
-				}
-			}
-		}
-		return r.createVM(ctx, scvmmMachine, ciPath)
+		return r.createVM(ctx, scvmmMachine)
 	}
 
 	if err := r.vmUpdatePersistentDisks(ctx, scvmmMachine, vm); err != nil {
@@ -411,6 +390,9 @@ func (r *ScvmmMachineReconciler) getVMIDsByName(ctx context.Context, providerRef
 }
 
 func (r *ScvmmMachineReconciler) createVM(ctx context.Context, scvmmMachine *infrav1.ScvmmMachine, ciPath string) (ctrl.Result, error) {
+}
+
+func (r *ScvmmMachineReconciler) createVM(ctx context.Context, scvmmMachine *infrav1.ScvmmMachine) (ctrl.Result, error) {
 	log := ctrl.LoggerFrom(ctx)
 	spec := scvmmMachine.Spec
 	vmName := spec.VMName
@@ -432,6 +414,28 @@ func (r *ScvmmMachineReconciler) createVM(ctx context.Context, scvmmMachine *inf
 			return r.patchReasonCondition(ctx, scvmmMachine, 0, nil, VmCreated, VmCreatingReason, "Set VMName %s", vmName)
 		} else {
 			vmName = scvmmMachine.Name
+			scvmmMachine.Spec.VMName = vmName
+		}
+	}
+	ciPath := ""
+	if vmNeedsCloudInit("", scvmmMachine, VMResult{}) {
+		log.V(1).Info("Get provider")
+		provider, err := getProvider(scvmmMachine.Spec.ProviderRef)
+		if err != nil {
+			log.Error(err, "Failed to get provider")
+			return r.patchReasonCondition(ctx, scvmmMachine, 0, err, VmCreated, ProviderNotAvailableReason, "")
+		}
+		// Only support scsi vhdx for adding on creation
+		if provider.CloudInit.DeviceType == "scsi" {
+			ciPath, err = cloudInitPath(ctx, provider, scvmmMachine)
+			if err != nil {
+				log.Error(err, "Failed to get cloud init path")
+				return r.patchReasonCondition(ctx, scvmmMachine, 0, err, VmCreated, ProviderNotAvailableReason, "")
+			}
+			res, err := r.addCloudInitToVM(ctx, cluster, machine, provider, scvmmMachine, VMResult{}, ciPath)
+			if err != nil {
+				return res, err
+			}
 		}
 	}
 	diskjson, err := makeDisksJSON(spec.Disks)
@@ -492,7 +496,6 @@ func (r *ScvmmMachineReconciler) createVM(ctx context.Context, scvmmMachine *inf
 	}
 
 	log.V(1).Info("Fill in status")
-	scvmmMachine.Spec.VMName = vmName
 	if vm.VMId != "" {
 		scvmmMachine.Spec.ProviderID = "scvmm://" + vm.VMId
 	}
