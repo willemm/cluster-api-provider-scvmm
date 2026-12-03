@@ -275,7 +275,31 @@ func (r *ScvmmMachineReconciler) reconcileNormal(ctx context.Context, cluster *c
 		return ctrl.Result{}, err
 	}
 	if vm.Id == "" {
-		return r.createVM(ctx, scvmmMachine)
+		if scvmmMachine.Spec.VMName == "" {
+			return r.setVMName(ctx, scvmmMachine)
+		}
+		ciPath := ""
+		if vmNeedsCloudInit("", scvmmMachine, VMResult{}) {
+			log.V(1).Info("Get provider")
+			provider, err := getProvider(scvmmMachine.Spec.ProviderRef)
+			if err != nil {
+				log.Error(err, "Failed to get provider")
+				return r.patchReasonCondition(ctx, scvmmMachine, 0, err, VmCreated, ProviderNotAvailableReason, "")
+			}
+			// Only support scsi vhdx for adding on creation
+			if provider.CloudInit.DeviceType == "scsi" {
+				ciPath, err = cloudInitPath(ctx, provider, scvmmMachine)
+				if err != nil {
+					log.Error(err, "Failed to get cloud init path")
+					return r.patchReasonCondition(ctx, scvmmMachine, 0, err, VmCreated, ProviderNotAvailableReason, "")
+				}
+				res, err := r.addCloudInitToVM(ctx, cluster, machine, provider, scvmmMachine, VMResult{}, ciPath)
+				if err != nil {
+					return res, err
+				}
+			}
+		}
+		return r.createVM(ctx, scvmmMachine, ciPath)
 	}
 
 	if err := r.vmUpdatePersistentDisks(ctx, scvmmMachine, vm); err != nil {
@@ -389,55 +413,34 @@ func (r *ScvmmMachineReconciler) getVMIDsByName(ctx context.Context, providerRef
 	return result.VMIDs, nil
 }
 
-func (r *ScvmmMachineReconciler) createVM(ctx context.Context, scvmmMachine *infrav1.ScvmmMachine, ciPath string) (ctrl.Result, error) {
+func (r *ScvmmMachineReconciler) setVMName(ctx context.Context, scvmmMachine *infrav1.ScvmmMachine) (ctrl.Result, error) {
+	spec := scvmmMachine.Spec
+	vmName := spec.VMName
+	if spec.VMNameFromPool != nil {
+		vmName, err := r.generateVMName(ctx, scvmmMachine)
+		if err != nil {
+			return r.patchReasonCondition(ctx, scvmmMachine, 0, err, VmCreated, VmFailedReason, "Failed generate vmname")
+		}
+		// Sanity check. Under no circumstances should we should use a VMName that already exists. generateVMName should have avoided it, but make sure.
+		vmIdsByName, err := r.getVMIDsByName(ctx, spec.ProviderRef, vmName)
+		if err != nil {
+			return r.patchReasonCondition(ctx, scvmmMachine, 0, err, VmCreated, VmFailedReason, "Failed to check if VMName already exists in SCVMM")
+		}
+		if len(vmIdsByName) > 0 {
+			return r.patchReasonCondition(ctx, scvmmMachine, 0, nil, VmCreated, VmFailedReason, "VMName already exists in SCVMM, cannot use it; VMName: '%s', VMIDs: '%s'", vmName, strings.Join(vmIdsByName, ", "))
+		}
+		scvmmMachine.Spec.VMName = vmName
+		return r.patchReasonCondition(ctx, scvmmMachine, 0, nil, VmCreated, VmCreatingReason, "Set VMName %s", vmName)
+	} else {
+		scvmmMachine.Spec.VMName = scvmmMachine.Name
+		return r.patchReasonCondition(ctx, scvmmMachine, 0, nil, VmCreated, VmCreatingReason, "Set VMName %s", vmName)
+	}
 }
 
-func (r *ScvmmMachineReconciler) createVM(ctx context.Context, scvmmMachine *infrav1.ScvmmMachine) (ctrl.Result, error) {
+func (r *ScvmmMachineReconciler) createVM(ctx context.Context, scvmmMachine *infrav1.ScvmmMachine, ciPath string) (ctrl.Result, error) {
 	log := ctrl.LoggerFrom(ctx)
 	spec := scvmmMachine.Spec
 	vmName := spec.VMName
-	if vmName == "" {
-		if spec.VMNameFromPool != nil {
-			vmName, err := r.generateVMName(ctx, scvmmMachine)
-			if err != nil {
-				return r.patchReasonCondition(ctx, scvmmMachine, 0, err, VmCreated, VmFailedReason, "Failed generate vmname")
-			}
-			// Sanity check. Under no circumstances should we should use a VMName that already exists. generateVMName should have avoided it, but make sure.
-			vmIdsByName, err := r.getVMIDsByName(ctx, spec.ProviderRef, vmName)
-			if err != nil {
-				return r.patchReasonCondition(ctx, scvmmMachine, 0, err, VmCreated, VmFailedReason, "Failed to check if VMName already exists in SCVMM")
-			}
-			if len(vmIdsByName) > 0 {
-				return r.patchReasonCondition(ctx, scvmmMachine, 0, nil, VmCreated, VmFailedReason, "VMName already exists in SCVMM, cannot use it; VMName: '%s', VMIDs: '%s'", vmName, strings.Join(vmIdsByName, ", "))
-			}
-			scvmmMachine.Spec.VMName = vmName
-			return r.patchReasonCondition(ctx, scvmmMachine, 0, nil, VmCreated, VmCreatingReason, "Set VMName %s", vmName)
-		} else {
-			vmName = scvmmMachine.Name
-			scvmmMachine.Spec.VMName = vmName
-		}
-	}
-	ciPath := ""
-	if vmNeedsCloudInit("", scvmmMachine, VMResult{}) {
-		log.V(1).Info("Get provider")
-		provider, err := getProvider(scvmmMachine.Spec.ProviderRef)
-		if err != nil {
-			log.Error(err, "Failed to get provider")
-			return r.patchReasonCondition(ctx, scvmmMachine, 0, err, VmCreated, ProviderNotAvailableReason, "")
-		}
-		// Only support scsi vhdx for adding on creation
-		if provider.CloudInit.DeviceType == "scsi" {
-			ciPath, err = cloudInitPath(ctx, provider, scvmmMachine)
-			if err != nil {
-				log.Error(err, "Failed to get cloud init path")
-				return r.patchReasonCondition(ctx, scvmmMachine, 0, err, VmCreated, ProviderNotAvailableReason, "")
-			}
-			res, err := r.addCloudInitToVM(ctx, cluster, machine, provider, scvmmMachine, VMResult{}, ciPath)
-			if err != nil {
-				return res, err
-			}
-		}
-	}
 	diskjson, err := makeDisksJSON(spec.Disks)
 	if err != nil {
 		return r.patchReasonCondition(ctx, scvmmMachine, 0, errors.Wrap(err, "Failed to serialize disks"), VmCreated, VmFailedReason, "Failed to create vm")
@@ -496,6 +499,7 @@ func (r *ScvmmMachineReconciler) createVM(ctx context.Context, scvmmMachine *inf
 	}
 
 	log.V(1).Info("Fill in status")
+	scvmmMachine.Spec.VMName = vmName
 	if vm.VMId != "" {
 		scvmmMachine.Spec.ProviderID = "scvmm://" + vm.VMId
 	}
