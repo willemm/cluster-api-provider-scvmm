@@ -205,7 +205,7 @@ func writeCloudInit(log logr.Logger, scvmmMachine *infrav1.ScvmmMachine, provide
 			networkdata := CloudInitNetworkData{
 				Version:   2,
 				Ethernets: map[string]CloudInitEthernet{},
-				Renderer:  "network-manager",
+				Renderer:  "NetworkManager",
 			}
 
 			for slot, nwd := range networking.Devices {
