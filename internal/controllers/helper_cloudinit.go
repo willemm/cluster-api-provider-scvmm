@@ -228,6 +228,8 @@ func writeCloudInit(log logr.Logger, scvmmMachine *infrav1.ScvmmMachine, provide
 				if err != nil {
 					return err
 				}
+			} else {
+				networkConfig = []byte("config: disabled\n")
 			}
 		}
 	}
