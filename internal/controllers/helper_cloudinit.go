@@ -52,7 +52,6 @@ type CloudInitDeviceHandler func(io.WriterAt, CloudInitFilesystemHandler, []Clou
 type CloudInitNetworkData struct {
 	Version   int                          `yaml:"version"`
 	Ethernets map[string]CloudInitEthernet `yaml:"ethernets,omitempty"`
-	Renderer  string                       `yaml:"renderer,omitempty"`
 }
 
 type CloudInitEthernet struct {
@@ -205,7 +204,6 @@ func writeCloudInit(log logr.Logger, scvmmMachine *infrav1.ScvmmMachine, provide
 			networkdata := CloudInitNetworkData{
 				Version:   2,
 				Ethernets: map[string]CloudInitEthernet{},
-				Renderer:  "NetworkManager",
 			}
 
 			for slot, nwd := range networking.Devices {
@@ -213,13 +211,15 @@ func writeCloudInit(log logr.Logger, scvmmMachine *infrav1.ScvmmMachine, provide
 				if devicename == "" {
 					devicename = fmt.Sprintf("eth%d", slot)
 				}
-				networkdata.Ethernets[devicename] = CloudInitEthernet{
-					Addresses: nwd.IPAddresses,
-					Gateway4:  nwd.Gateway,
-					Nameservers: CloudInitNameserver{
-						Addresses: nwd.Nameservers,
-						Search:    nwd.SearchDomains,
-					},
+				if nwd.IPAddresses != nil || nwd.Gateway != "" || nwd.Nameservers != nil || nwd.SearchDomains != nil {
+					networkdata.Ethernets[devicename] = CloudInitEthernet{
+						Addresses: nwd.IPAddresses,
+						Gateway4:  nwd.Gateway,
+						Nameservers: CloudInitNameserver{
+							Addresses: nwd.Nameservers,
+							Search:    nwd.SearchDomains,
+						},
+					}
 				}
 			}
 
