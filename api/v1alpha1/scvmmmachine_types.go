@@ -220,6 +220,9 @@ type NetworkDevice struct {
 	// which will then be used to fill the cloud-init metadata
 	// +optional
 	StaticIPAddressPools []string `json:"staticIPAddressPools,omitempty"`
+	// Set IP configuration through hyper-v integration service instead of cloud-init
+	// +optional
+	HypervIntegration bool `json:"hypervIntegration,omitempty"`
 }
 
 type Networking struct {

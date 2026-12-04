@@ -146,6 +146,10 @@ spec:
                                       gateway:
                                         description: Gateway
                                         type: string
+                                      hypervIntegration:
+                                        description: Set IP configuration through
+                                          hyper-v integration service instead of cloud-init
+                                        type: boolean
                                       ipAddresses:
                                         description: IP Address
                                         items:

@@ -211,7 +211,7 @@ func writeCloudInit(log logr.Logger, scvmmMachine *infrav1.ScvmmMachine, provide
 				if devicename == "" {
 					devicename = fmt.Sprintf("eth%d", slot)
 				}
-				if nwd.IPAddresses != nil || nwd.Gateway != "" || nwd.Nameservers != nil || nwd.SearchDomains != nil {
+				if !nwd.HypervIntegration {
 					networkdata.Ethernets[devicename] = CloudInitEthernet{
 						Addresses: nwd.IPAddresses,
 						Gateway4:  nwd.Gateway,
