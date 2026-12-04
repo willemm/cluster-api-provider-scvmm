@@ -545,7 +545,7 @@ func vmNeedsCloudInit(ciPath string, scvmmMachine *infrav1.ScvmmMachine, vm VMRe
 	if ciPath == "" {
 		for _, nw := range scvmmMachine.Spec.Networking.Devices {
 			// If any network setup is partial, don't pre-add cloud-init
-			if nw.IPAddresses == nil && nw.AddressesFromPools != nil {
+			if nw.IPAddresses == nil && (nw.Nameservers != nil || nw.SearchDomains != nil || nw.Gateway != "") {
 				return false
 			}
 		}
