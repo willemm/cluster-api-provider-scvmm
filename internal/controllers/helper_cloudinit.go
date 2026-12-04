@@ -223,9 +223,11 @@ func writeCloudInit(log logr.Logger, scvmmMachine *infrav1.ScvmmMachine, provide
 				}
 			}
 
-			networkConfig, err = yaml.Marshal(networkdata)
-			if err != nil {
-				return err
+			if len(networkdata.Ethernets) > 0 {
+				networkConfig, err = yaml.Marshal(networkdata)
+				if err != nil {
+					return err
+				}
 			}
 		}
 	}
