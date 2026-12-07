@@ -18,6 +18,7 @@ package controllers
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -43,7 +44,28 @@ var cfg *rest.Config
 var k8sClient client.Client
 var testEnv *envtest.Environment
 
+// defaultEnvtestAssets is where envtest looks for kube-apiserver and etcd when
+// KUBEBUILDER_ASSETS is not set.
+var defaultEnvtestAssets = filepath.Join("..", "..", "bin", "k8s",
+	fmt.Sprintf("1.30.0-%s-%s", runtime.GOOS, runtime.GOARCH))
+
+func envtestAssetsAvailable() bool {
+	for _, dir := range []string{os.Getenv("KUBEBUILDER_ASSETS"), defaultEnvtestAssets, "/usr/local/kubebuilder/bin"} {
+		if dir == "" {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(dir, "kube-apiserver")); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
 func TestControllers(t *testing.T) {
+	// The unit tests in this package don't need a cluster; only this suite does.
+	if !envtestAssetsAvailable() {
+		t.Skip("envtest binaries (kube-apiserver, etcd) not found; run `make test` or set KUBEBUILDER_ASSETS to run the envtest suite")
+	}
 	RegisterFailHandler(Fail)
 
 	RunSpecs(t, "Controller Suite")
@@ -62,8 +84,7 @@ var _ = BeforeSuite(func() {
 		// default path defined in controller-runtime which is /usr/local/kubebuilder/.
 		// Note that you must have the required binaries setup under the bin directory to perform
 		// the tests directly. When we run make test it will be setup and used automatically.
-		BinaryAssetsDirectory: filepath.Join("..", "..", "bin", "k8s",
-			fmt.Sprintf("1.30.0-%s-%s", runtime.GOOS, runtime.GOARCH)),
+		BinaryAssetsDirectory: defaultEnvtestAssets,
 	}
 
 	var err error

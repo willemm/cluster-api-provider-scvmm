@@ -1,22 +1,64 @@
-# cluster-api-provider-scvmm-new
-// TODO(user): Add simple overview of use/purpose
+# cluster-api-provider-scvmm
+
+A [Cluster API](https://cluster-api.sigs.k8s.io/) infrastructure provider for
+Microsoft System Center Virtual Machine Manager (SCVMM / Hyper-V). It lets
+Cluster API create, configure and delete virtual machines in SCVMM, so that
+Kubernetes clusters can run on Hyper-V.
 
 ## Description
-// TODO(user): An in-depth paragraph about your project and overview of use
+
+The provider is a Go controller manager (kubebuilder layout, module
+`github.com/willemm/cluster-api-provider-scvmm`) that reconciles these custom
+resources (API group `infrastructure.cluster.x-k8s.io`, version `v1alpha1`):
+
+| Resource | Purpose |
+| --- | --- |
+| `ScvmmProvider` | Connection settings for an SCVMM server (host, credentials, exec hosts, cloud-init media) |
+| `ScvmmCluster`, `ScvmmClusterTemplate` | Cluster-level infrastructure object and failure domains |
+| `ScvmmMachine`, `ScvmmMachineTemplate` | A virtual machine (CPU, memory, disks, networking, cloud-init) |
+| `ScvmmNamePool` | Hands out VM names from configured ranges |
+| `ScvmmPersistentDiskPool`, `ScvmmPersistentDisk` | Disks that survive machine replacement (see [PERSISTENT_DISK.md](PERSISTENT_DISK.md)) |
+
+The controller does not talk to SCVMM through an API client. It runs the
+PowerShell scripts in [scripts/](scripts) over WinRM and passes cloud-init data
+to the VM as an ISO, VFAT or VHD(X) image that it writes to an SMB library
+share. See [docs/architecture.md](docs/architecture.md) for details.
 
 ## Getting Started
 
 ### Prerequisites
-- go version v1.21.0+
-- docker version 17.03+.
-- kubectl version v1.11.3+.
-- Access to a Kubernetes v1.11.3+ cluster.
+- Go 1.27 (as used by the [Dockerfile](Dockerfile); `go.mod` requires 1.26+).
+- Docker 17.03+ (to build the image and to run the pipeline's test target locally).
+- kubectl and access to a Kubernetes cluster, to deploy the controller.
+- For a working deployment: an SCVMM server reachable over WinRM, and an SMB library share.
+
+### Develop and test
+
+```sh
+make build          # generate manifests/code, format, vet and build bin/manager
+make test           # run all tests with coverage (writes cover.out); downloads envtest binaries
+go test ./api/... ./internal/...   # unit tests only; the envtest suite skips itself without binaries
+```
+
+`make test` downloads `kube-apiserver` and `etcd` (envtest) on first use. The
+unit tests need no cluster, no kubeconfig and no SCVMM server. More on the test
+layout, coverage and known gaps: [docs/testing.md](docs/testing.md).
+
+### Continuous integration
+
+A GitHub Actions workflow ([.github/workflows/test.yml](.github/workflows/test.yml))
+runs the same tests, a formatting/vet check and a check that generated files are
+up to date on GitHub. [azure-pipelines.yml](azure-pipelines.yml) builds the image with the shared
+`devops-pipelines` templates, runs the unit tests and publishes the test results
+and code coverage to Azure DevOps. Pull requests only run the tests. See
+[docs/ci.md](docs/ci.md), including the branch policy that is needed for PR
+validation (and thus Renovate pull requests).
 
 ### To Deploy on the cluster
 **Build and push your image to the location specified by `IMG`:**
 
 ```sh
-make docker-build docker-push IMG=<some-registry>/cluster-api-provider-scvmm-new:tag
+make docker-build docker-push IMG=<some-registry>/cluster-api-provider-scvmm:tag
 ```
 
 **NOTE:** This image ought to be published in the personal registry you specified. 
@@ -32,7 +74,7 @@ make install
 **Deploy the Manager to the cluster with the image specified by `IMG`:**
 
 ```sh
-make deploy IMG=<some-registry>/cluster-api-provider-scvmm-new:tag
+make deploy IMG=<some-registry>/cluster-api-provider-scvmm:tag
 ```
 
 > **NOTE**: If you encounter RBAC errors, you may need to grant yourself cluster-admin 
@@ -73,7 +115,7 @@ Following are the steps to build the installer and distribute this project to us
 1. Build the installer for the image built and published in the registry:
 
 ```sh
-make build-installer IMG=<some-registry>/cluster-api-provider-scvmm-new:tag
+make build-installer IMG=<some-registry>/cluster-api-provider-scvmm:tag
 ```
 
 NOTE: The makefile target mentioned above generates an 'install.yaml'
@@ -86,13 +128,15 @@ its dependencies.
 Users can just run kubectl apply -f <URL for YAML BUNDLE> to install the project, i.e.:
 
 ```sh
-kubectl apply -f https://raw.githubusercontent.com/<org>/cluster-api-provider-scvmm-new/<tag or branch>/dist/install.yaml
+kubectl apply -f https://raw.githubusercontent.com/<org>/cluster-api-provider-scvmm/<tag or branch>/dist/install.yaml
 ```
 
 ## Contributing
-// TODO(user): Add detailed information on how you would like others to contribute to this project
 
-**NOTE:** Run `make help` for more information on all potential `make` targets
+Run `make help` for all `make` targets. Please run `make test` before sending
+changes, and add tests for new behavior (see [docs/testing.md](docs/testing.md)).
+After changing API types or kubebuilder markers, `make manifests generate`
+regenerates the CRDs and deepcopy code.
 
 More information can be found via the [Kubebuilder Documentation](https://book.kubebuilder.io/introduction.html)
 

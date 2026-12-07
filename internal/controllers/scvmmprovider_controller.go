@@ -75,7 +75,7 @@ func (r *ScvmmProviderReconciler) getProvider(ctx context.Context, providerRef i
 		log.V(1).Info("Fetching provider ref")
 		key := client.ObjectKey{Namespace: providerRef.Namespace, Name: providerRef.Name}
 		if err := r.Client.Get(ctx, key, provider); err != nil {
-			return nil, fmt.Errorf("Failed to get ScvmmProvider: %v", err)
+			return nil, fmt.Errorf("Failed to get ScvmmProvider: %w", err)
 		}
 	}
 	p := &provider.Spec
@@ -104,7 +104,7 @@ func (r *ScvmmProviderReconciler) getProvider(ctx context.Context, providerRef i
 		creds := &corev1.Secret{}
 		key := client.ObjectKey{Namespace: provider.Namespace, Name: p.ScvmmSecret.Name}
 		if err := r.Client.Get(ctx, key, creds); err != nil {
-			return nil, fmt.Errorf("Failed to get scvmm credential secretref: %v", err)
+			return nil, fmt.Errorf("Failed to get scvmm credential secretref: %w", err)
 		}
 		if value, ok := creds.Data["username"]; ok {
 			p.ScvmmUsername = string(value)

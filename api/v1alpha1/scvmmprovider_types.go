@@ -72,7 +72,7 @@ type ScvmmCloudInitSpec struct {
 	LibraryShare string `json:"libraryShare,omitempty"`
 	// Filesystem to use for cloud-init
 	// vfat or iso9660
-	// Defaults to vfat
+	// Defaults to iso9660
 	// +optional
 	// +kubebuilder:validation:Enum=vfat;iso9660
 	FileSystem string `json:"fileSystem,omitempty"`

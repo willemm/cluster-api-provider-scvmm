@@ -10,8 +10,62 @@ resources:
     name: Stater/devops-pipelines
 
 stages:
-- template: pipelines/build/docker-build-deploy.yml@templatesRepo
-  parameters:
-    argocdName: capi-infrastructure-scvmm-test
-    argocdClusters: [ capitest ]
-    gitopsBranch: so
+# Pull request validation (Azure Repos: branch policy "Build validation" on master).
+# Only runs the unit tests: no image push, no gitops publish, no deployment.
+- ${{ if eq(variables['Build.Reason'], 'PullRequest') }}:
+  - stage: PullRequestTests
+    displayName: Unit tests
+    jobs:
+    - job: UnitTests
+      displayName: Unit tests
+      pool: Docker Linux
+      variables:
+        DOCKER_BUILDKIT: 1
+      steps:
+      # Same mechanism as the `buildTests` option of docker-build-deploy.yml: the `test-results`
+      # target of the Dockerfile runs the tests and holds junit.xml and coverage.xml.
+      # Failing tests don't fail this step, the publish step below does (after publishing).
+      - script: |
+          set -euo pipefail
+          rm -rf '$(Pipeline.Workspace)/testresults'
+          mkdir -p '$(Pipeline.Workspace)/testresults'
+          docker build . --target test-results --output - | tar xf - -C '$(Pipeline.Workspace)/testresults/'
+          ls -l '$(Pipeline.Workspace)/testresults/'
+        displayName: Run unit tests
+      - task: PublishTestResults@2
+        displayName: Publish unit test results
+        condition: succeededOrFailed()
+        inputs:
+          testResultsFormat: JUnit
+          testResultsFiles: '$(Pipeline.Workspace)/testresults/junit.xml'
+          failTaskOnFailedTests: true
+          testRunTitle: Unit tests
+      # The coverage publisher needs the .NET SDK
+      - task: UseDotNet@2
+        displayName: Install .NET SDK for Code Coverage
+        condition: succeededOrFailed()
+        inputs:
+          packageType: sdk
+          version: 8.x
+      - task: PublishCodeCoverageResults@2
+        displayName: Publish code coverage
+        condition: succeededOrFailed()
+        inputs:
+          summaryFileLocation: '$(Pipeline.Workspace)/testresults/coverage.xml'
+          pathToSources: '$(Build.SourcesDirectory)'
+          failIfCoverageEmpty: true
+
+# Regular builds (master, feature branches, tags): the unit tests gate the image build and push.
+- ${{ if ne(variables['Build.Reason'], 'PullRequest') }}:
+  - template: pipelines/build/docker-build-deploy.yml@templatesRepo
+    parameters:
+      argocdName: capi-infrastructure-scvmm-test
+      argocdClusters: [ capitest ]
+      gitopsBranch: so
+      buildTests:
+      - target: test-results
+        resultFiles: 'junit.xml'
+        resultFormat: JUnit
+        resultTitle: 'Unit tests'
+        coverageFiles: 'coverage.xml'
+        coverageSources: '$(Build.SourcesDirectory)'

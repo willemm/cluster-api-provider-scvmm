@@ -1,0 +1,95 @@
+name: Tests
+
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+    branches: [ master ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Keep in sync with the golang image in the Dockerfile
+  GO_VERSION: '1.27'
+  # Kubernetes version of the kube-apiserver/etcd binaries for the envtest suite
+  ENVTEST_K8S_VERSION: 1.35.x
+
+jobs:
+  test:
+    name: Unit and envtest tests
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-go@v5
+      with:
+        go-version: ${{ env.GO_VERSION }}
+    - name: Check formatting
+      run: |
+        unformatted="$(gofmt -l .)"
+        if [ -n "$unformatted" ]; then
+          echo "These files are not gofmt-formatted:"
+          echo "$unformatted"
+          exit 1
+        fi
+    - name: Vet
+      run: go vet ./...
+    - name: Install test tools
+      run: |
+        go install gotest.tools/gotestsum@v1.13.0
+        go install github.com/boumenot/gocover-cobertura@v1.4.0
+        go install sigs.k8s.io/controller-runtime/tools/setup-envtest@latest
+    - name: Download envtest binaries
+      run: echo "KUBEBUILDER_ASSETS=$(setup-envtest use "$ENVTEST_K8S_VERSION" --bin-dir "$RUNNER_TEMP/envtest" -p path)" >> "$GITHUB_ENV"
+    - name: Run tests
+      run: |
+        mkdir -p out
+        gotestsum --format github-actions --junitfile out/junit.xml -- \
+          -covermode=atomic -coverprofile=out/coverage.raw \
+          -coverpkg=./api/...,./internal/... ./api/... ./internal/...
+    - name: Create coverage reports
+      if: ${{ !cancelled() && hashFiles('out/coverage.raw') != '' }}
+      run: |
+        # Generated code would only distort the coverage numbers
+        grep -v 'zz_generated' out/coverage.raw > out/coverage.out
+        gocover-cobertura < out/coverage.out > out/coverage.xml
+        {
+          echo '### Test coverage'
+          echo
+          echo "Statement coverage: **$(go tool cover -func=out/coverage.out | awk '/^total:/ {print $3}')**"
+          echo
+          echo 'Measured over ./api/... and ./internal/..., excluding generated code.'
+        } >> "$GITHUB_STEP_SUMMARY"
+    - name: Upload test and coverage reports
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: test-reports
+        path: |
+          out/junit.xml
+          out/coverage.xml
+          out/coverage.out
+        if-no-files-found: warn
+
+  generated:
+    name: Generated files are up to date
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-go@v5
+      with:
+        go-version: ${{ env.GO_VERSION }}
+    - name: Regenerate manifests and deepcopy code
+      run: make manifests generate
+    - name: Fail if generated files changed
+      run: |
+        git diff --exit-code || {
+          echo "::error::Generated files are out of date, run 'make manifests generate' and commit the result"
+          exit 1
+        }

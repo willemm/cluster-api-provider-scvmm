@@ -51,20 +51,22 @@ var _ = Describe("ScvmmProvider Controller", func() {
 						Name:      resourceName,
 						Namespace: "default",
 					},
-					// TODO(user): Specify other spec details if needed.
+					Spec: infrastructurev1alpha1.ScvmmProviderSpec{
+						ScvmmHost: "scvmm.example.com",
+					},
 				}
 				Expect(k8sClient.Create(ctx, resource)).To(Succeed())
 			}
 		})
 
 		AfterEach(func() {
-			// TODO(user): Cleanup logic after each test, like removing the resource instance.
 			resource := &infrastructurev1alpha1.ScvmmProvider{}
 			err := k8sClient.Get(ctx, typeNamespacedName, resource)
 			Expect(err).NotTo(HaveOccurred())
 
 			By("Cleanup the specific resource instance ScvmmProvider")
 			Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
+			delete(winrmProviders, infrastructurev1alpha1.ScvmmProviderReference{Name: resourceName, Namespace: "default"})
 		})
 		It("should successfully reconcile the resource", func() {
 			By("Reconciling the created resource")
@@ -76,8 +78,11 @@ var _ = Describe("ScvmmProvider Controller", func() {
 				NamespacedName: typeNamespacedName,
 			})
 			Expect(err).NotTo(HaveOccurred())
-			// TODO(user): Add more specific assertions depending on your controller's reconciliation logic.
-			// Example: If you expect a certain status condition after reconciliation, verify it here.
+
+			By("Registering the provider for the winrm workers")
+			provider, err := getProvider(&infrastructurev1alpha1.ScvmmProviderReference{Name: resourceName, Namespace: "default"})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(provider.ScvmmHost).To(Equal("scvmm.example.com"))
 		})
 	})
 })

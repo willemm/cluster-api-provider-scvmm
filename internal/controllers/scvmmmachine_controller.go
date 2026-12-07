@@ -1485,9 +1485,9 @@ func escapeSingleQuotesArray(str []string) string {
 	}
 	res.WriteString("'")
 	res.WriteString(strings.Replace(str[0], `'`, `''`, -1))
-	for s := range str[1:] {
+	for _, s := range str[1:] {
 		res.WriteString("','")
-		res.WriteString(strings.Replace(str[s], `'`, `''`, -1))
+		res.WriteString(strings.Replace(s, `'`, `''`, -1))
 	}
 	res.WriteString("'")
 	return res.String()

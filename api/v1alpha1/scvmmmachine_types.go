@@ -20,6 +20,7 @@ import (
 	"reflect"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
@@ -424,7 +425,7 @@ func (in *ScvmmMachineSpec) CopyNonZeroTo(out *ScvmmMachineSpec) bool {
 		changed = true
 		out.VMTemplate = in.VMTemplate
 	}
-	if in.Disks != nil && VmDiskEquals(in.Disks, out.Disks) {
+	if in.Disks != nil && !VmDiskEquals(in.Disks, out.Disks) {
 		changed = true
 		out.Disks = in.Disks
 	}
@@ -432,7 +433,7 @@ func (in *ScvmmMachineSpec) CopyNonZeroTo(out *ScvmmMachineSpec) bool {
 		changed = true
 		out.CPUCount = in.CPUCount
 	}
-	if in.Memory != nil && in.Memory != out.Memory {
+	if in.Memory != nil && !equality.Semantic.DeepEqual(in.Memory, out.Memory) {
 		changed = true
 		out.Memory = in.Memory
 	}
@@ -463,7 +464,8 @@ func VmDiskEquals(left []VmDisk, right []VmDisk) bool {
 		return false
 	}
 	for i, v := range left {
-		if v != right[i] {
+		// Semantic equality compares quantities by value instead of by pointer
+		if !equality.Semantic.DeepEqual(v, right[i]) {
 			return false
 		}
 	}

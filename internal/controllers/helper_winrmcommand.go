@@ -97,10 +97,6 @@ const (
 	ExecHostFailed = "Failed"
 )
 
-var (
-	clientConfig = config.GetConfigOrDie()
-)
-
 // GetError Implement GetError() for VMResult so it implements WinrmErrorResult
 func (V VMResult) GetError() string {
 	return V.Error
@@ -259,7 +255,12 @@ func doWinrmWork(inputs <-chan WinrmCommand, inp WinrmCommand, log logr.Logger) 
 		provider.Status.SetExecHostStatus(exechost, ExecHostFailed, err.Error())
 	}
 	log.V(1).Info("updating provider status", "status", provider.Status)
-	c, cerr := client.New(clientConfig, client.Options{})
+	// Load the kubeconfig lazily so that importing this package (e.g. in unit tests) does not require one
+	var c client.Client
+	clientConfig, cerr := config.GetConfig()
+	if cerr == nil {
+		c, cerr = client.New(clientConfig, client.Options{})
+	}
 	if cerr == nil {
 		exechostarray := []interface{}{}
 		u := &unstructured.Unstructured{}
