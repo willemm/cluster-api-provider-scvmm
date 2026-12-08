@@ -229,7 +229,7 @@ func TestShippedScriptsCoverControllerCommands(t *testing.T) {
 	g.Expect(err).NotTo(HaveOccurred())
 
 	for _, name := range []string{
-		"AddVMSpec", "CreateVM", "ExpandVMDisks", "GetLibraryShare", "GetVM", "GetVMIDsByName",
+		"AddVMSpec", "CreateVM", "ExpandVMDisks", "FindVMByOwner", "GetLibraryShare", "GetVM", "GetVMIDsByName",
 		"ReadVM", "RemoveDiskFromVM", "RemovePersistentDisk", "RemoveVM", "SetVMNetwork",
 		"SetVMProperties", "StartVM", "ConnectSCVMM",
 	} {

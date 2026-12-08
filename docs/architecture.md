@@ -78,9 +78,10 @@ falls through to the next:
 
 1. Claim persistent disks from their pool, so `CreateVM` can attach them.
 2. Look up the VM in SCVMM (`GetVM`). If it does not exist yet: set the VM name
-   (`spec.vmName`, or from a `ScvmmNamePool`), create or update
-   `IPAddressClaim`s, optionally pre-add cloud-init (only for `scsi` devices),
-   then `CreateVM`.
+   (`spec.vmName`, or from a `ScvmmNamePool`), check with `FindVMByOwner`
+   whether an earlier `CreateVM` already made a VM for this machine (and adopt
+   it if so), create or update `IPAddressClaim`s, optionally pre-add cloud-init
+   (only for `scsi` devices), then `CreateVM`.
 3. If it exists: update persistent disk resources, reconcile IP address claims
    and wait while SCVMM reports `UnderCreation` / `UnderUpdate`.
 4. Apply static IP address pools, expand or add disks.
@@ -93,6 +94,18 @@ falls through to the next:
 Deletion detaches persistent disks first, runs `RemoveVM`, releases the name in
 the name pool, removes the finalizers from the IP address claims and finally the
 machine finalizer.
+
+## Idempotent VM creation
+
+SCVMM accepts several VMs with the same name, and the result of `CreateVM` can
+get lost (WinRM timeout, script error after the job was submitted, failed patch
+of `spec.id`). To avoid creating a new VM on every retry, `CreateVM` appends
+`[capi-scvmm: <namespace>/<name> uid:<ScvmmMachine UID>]` to the VM description,
+on its own line below any `vmOptions.description`. Before creating, `FindVMByOwner` looks for a VM with
+that name and marker. A match is adopted (its id is stored in `spec.id`); more
+than one match, or a failing lookup, is an error and nothing is created. VMs
+created by older versions have no marker and are not adopted. Custom
+`extraFunctions` overriding `GetVM` should not hide errors as "not found".
 
 ## VM names
 
