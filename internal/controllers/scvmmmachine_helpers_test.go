@@ -10,7 +10,9 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/record"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
+	"sigs.k8s.io/cluster-api/util/patch"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	infrav1 "github.com/willemm/cluster-api-provider-scvmm/api/v1alpha1"
@@ -459,4 +461,139 @@ func TestRemoveVMNameInPool(t *testing.T) {
 		r := &ScvmmMachineReconciler{Client: newFakeClient(m1)}
 		g.Expect(r.removeVMNameInPool(ctx, m1)).To(Succeed())
 	})
+}
+
+func TestOwnerMarkerAndDescription(t *testing.T) {
+	g := NewWithT(t)
+	machine := &infrav1.ScvmmMachine{ObjectMeta: metav1.ObjectMeta{Name: "worker-1", Namespace: "cluster-x", UID: "abc-123"}}
+	tag := "[capi-scvmm: cluster-x/worker-1 uid:abc-123]"
+
+	g.Expect(ownerMarker(machine)).To(Equal("uid:abc-123]"))
+	g.Expect(ownerTag(machine)).To(Equal(tag))
+	g.Expect(vmDescription(machine)).To(Equal(tag))
+
+	machine.Spec.VMOptions = &infrav1.VmOptions{Description: "my vm"}
+	g.Expect(vmDescription(machine)).To(Equal("my vm\r\n"+tag), "a user description is kept, the tag goes on its own line")
+
+	machine.Spec.VMOptions.Description = "my vm\r\n" + tag
+	g.Expect(vmDescription(machine)).To(Equal("my vm\r\n"+tag), "the tag is not added twice")
+
+	machine.UID = ""
+	g.Expect(ownerMarker(machine)).To(BeEmpty())
+	g.Expect(ownerTag(machine)).To(BeEmpty())
+	g.Expect(vmDescription(machine)).To(Equal("my vm\r\n"+tag), "without a uid there is nothing to add or look up")
+}
+
+// reconcileCreate runs reconcileNormal for a machine without a VM in SCVMM, with a fake
+// SCVMM that answers FindVMByOwner with findResponse and CreateVM with a new VM.
+// It returns the machine as stored afterwards, the reconcile error and the commands sent to SCVMM.
+func reconcileCreate(t *testing.T, machine *infrav1.ScvmmMachine, findResponse string) (*infrav1.ScvmmMachine, error, []string) {
+	t.Helper()
+	g := NewWithT(t)
+	c := newFakeClient(machine)
+	sent := fakeWinrmWorker(t, func(cmd WinrmCommand) WinrmResult {
+		switch {
+		case strings.HasPrefix(string(cmd.input), "FindVMByOwner"):
+			return WinrmResult{stdout: []byte(findResponse)}
+		case strings.HasPrefix(string(cmd.input), "CreateVM"):
+			return WinrmResult{stdout: []byte(`{"Id": "new-id", "Name": "vm01", "Status": "UnderCreation"}`)}
+		case strings.HasPrefix(string(cmd.input), "GetVM "):
+			return WinrmResult{stdout: []byte(`{"Message": "VM with id stale-id not found"}`)}
+		}
+		return WinrmResult{stdout: []byte(`{"VMIDs": []}`)}
+	})
+
+	stored := &infrav1.ScvmmMachine{}
+	g.Expect(c.Get(context.Background(), client.ObjectKeyFromObject(machine), stored)).To(Succeed())
+	patchHelper, err := patch.NewHelper(stored, c)
+	g.Expect(err).NotTo(HaveOccurred())
+	ctx := context.WithValue(context.Background(), "patchHelper", patchHelper)
+
+	r := &ScvmmMachineReconciler{Client: c, recorder: record.NewFakeRecorder(100)}
+	_, reconcileErr := r.reconcileNormal(ctx, nil, nil, stored)
+
+	result := &infrav1.ScvmmMachine{}
+	g.Expect(c.Get(context.Background(), client.ObjectKeyFromObject(machine), result)).To(Succeed())
+	var commands []string
+	for len(sent) > 0 {
+		commands = append(commands, <-sent)
+	}
+	return result, reconcileErr, commands
+}
+
+func newCreatableMachine(id string) *infrav1.ScvmmMachine {
+	return &infrav1.ScvmmMachine{
+		ObjectMeta: metav1.ObjectMeta{Name: "vm01", Namespace: "default", UID: "uid-1"},
+		Spec: infrav1.ScvmmMachineSpec{
+			VMName:     "vm01",
+			Id:         id,
+			Cloud:      "cloud",
+			HostGroup:  "hostgroup",
+			Bootstrap:  &clusterv1.Bootstrap{},
+			Networking: &infrav1.Networking{},
+		},
+	}
+}
+
+func commandsWithPrefix(commands []string, prefix string) []string {
+	var found []string
+	for _, c := range commands {
+		if strings.HasPrefix(c, prefix) {
+			found = append(found, c)
+		}
+	}
+	return found
+}
+
+func TestReconcileAdoptsVMThatWasAlreadyCreated(t *testing.T) {
+	g := NewWithT(t)
+	// A previous CreateVM made this VM, but the controller never saved its id
+	machine, err, commands := reconcileCreate(t, newCreatableMachine(""),
+		`{"Id": "orphan-id", "Name": "vm01", "Status": "PowerOff"}`)
+
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(commandsWithPrefix(commands, "CreateVM")).To(BeEmpty(), "must not create a duplicate VM")
+	g.Expect(machine.Spec.Id).To(Equal("orphan-id"))
+	g.Expect(machine.Spec.ProviderID).To(Equal("scvmm://uid-1"))
+	g.Expect(machine.Status.VMStatus).To(Equal("PowerOff"))
+	find := commandsWithPrefix(commands, "FindVMByOwner")
+	g.Expect(find).To(HaveLen(1))
+	g.Expect(find[0]).To(ContainSubstring("-VMName 'vm01' -Marker 'uid:uid-1]'"))
+}
+
+func TestReconcileAdoptsVMWhenGetVMDoesNotFindStaleId(t *testing.T) {
+	g := NewWithT(t)
+	// GetVM can come back empty although the VM exists (SCVMM hiccup); that must not lead to a second VM
+	machine, err, commands := reconcileCreate(t, newCreatableMachine("stale-id"),
+		`{"Id": "real-id", "Name": "vm01", "Status": "PowerOff"}`)
+
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(commandsWithPrefix(commands, "GetVM ")).To(HaveLen(1))
+	g.Expect(commandsWithPrefix(commands, "CreateVM")).To(BeEmpty())
+	g.Expect(machine.Spec.Id).To(Equal("real-id"))
+}
+
+func TestReconcileCreatesVMWithOwnerMarker(t *testing.T) {
+	g := NewWithT(t)
+	m := newCreatableMachine("")
+	m.Spec.VMOptions = &infrav1.VmOptions{Description: "my vm", StartAction: "NeverAutoTurnOnVM"}
+	machine, err, commands := reconcileCreate(t, m, `{"Message": "No VM named vm01 owned by marker"}`)
+
+	g.Expect(err).NotTo(HaveOccurred())
+	create := commandsWithPrefix(commands, "CreateVM")
+	g.Expect(create).To(HaveLen(1))
+	g.Expect(create[0]).To(ContainSubstring(`"description":"my vm\r\n[capi-scvmm: default/vm01 uid:uid-1]"`))
+	g.Expect(strings.Count(create[0], "\n")).To(Equal(1), "the command must stay on one line, the newline is JSON escaped")
+	g.Expect(create[0]).To(ContainSubstring(`"startAction":"NeverAutoTurnOnVM"`), "other options are passed on")
+	g.Expect(machine.Spec.Id).To(Equal("new-id"))
+	g.Expect(machine.Spec.VMOptions.Description).To(Equal("my vm"), "the marker is not written back to the spec")
+}
+
+func TestReconcileDoesNotCreateVMWhenLookupFails(t *testing.T) {
+	g := NewWithT(t)
+	// Two VMs with the marker, or SCVMM errors: unknown state, so creating another VM would be wrong
+	machine, _, commands := reconcileCreate(t, newCreatableMachine(""), `{"Error": "Found 2 VMs named vm01"}`)
+
+	g.Expect(commandsWithPrefix(commands, "CreateVM")).To(BeEmpty())
+	g.Expect(machine.Spec.Id).To(BeEmpty())
 }

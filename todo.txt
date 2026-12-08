@@ -14,7 +14,7 @@ Todo:
 
 - ScvmmNamePool should probably have a webhook that checks for overlapping ranges
 
-- Handle crashing out while creating vms and stuff (currently it could try to create the same VM twice)
+v Handle crashing out while creating vms and stuff (VMs are marked with the owner UID and looked up before creating)
 
 v Add metrics, specifically how long WinRM calls take, maybe some more generic things
   (Also maybe log how long each call takes?)

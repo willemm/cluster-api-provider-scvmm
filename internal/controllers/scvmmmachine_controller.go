@@ -278,6 +278,17 @@ func (r *ScvmmMachineReconciler) reconcileNormal(ctx context.Context, cluster *c
 		if scvmmMachine.Spec.VMName == "" {
 			return r.setVMName(ctx, scvmmMachine)
 		}
+		// Never create a second VM if a previous attempt already created one whose result got lost
+		// (winrm timeout, failed patch, ...). SCVMM allows duplicate VM names, so it won't stop us.
+		existing, err := r.findOwnedVM(ctx, scvmmMachine)
+		if err != nil {
+			return r.patchReasonCondition(ctx, scvmmMachine, 0, err, VmCreated, VmFailedReason, "Failed to check if VM was already created in SCVMM")
+		}
+		if existing.Id != "" {
+			log.Info("Found VM that was already created for this ScvmmMachine, adopting it", "id", existing.Id)
+			recordVM(scvmmMachine, existing)
+			return r.patchReasonCondition(ctx, scvmmMachine, 10, nil, VmCreated, VmCreatingReason, "Adopted existing VM %s", scvmmMachine.Spec.VMName)
+		}
 		if err := r.reconcileIPAddressClaims(ctx, scvmmMachine); err != nil {
 			return ctrl.Result{}, err
 		}
@@ -419,6 +430,74 @@ func (r *ScvmmMachineReconciler) getVMIDsByName(ctx context.Context, providerRef
 	return result.VMIDs, nil
 }
 
+// Text put in the VM description at creation, to recognize VMs created for a ScvmmMachine.
+// The name is only there for people looking at SCVMM, lookups use ownerMarker.
+func ownerTag(scvmmMachine *infrav1.ScvmmMachine) string {
+	if scvmmMachine.UID == "" {
+		return ""
+	}
+	name := scvmmMachine.Name
+	if scvmmMachine.Namespace != "" {
+		name = scvmmMachine.Namespace + "/" + name
+	}
+	return "[capi-scvmm: " + name + " " + ownerMarker(scvmmMachine)
+}
+
+// The end of the owner tag, identifies the ScvmmMachine regardless of the name in front of it
+func ownerMarker(scvmmMachine *infrav1.ScvmmMachine) string {
+	if scvmmMachine.UID == "" {
+		return ""
+	}
+	return "uid:" + string(scvmmMachine.UID) + "]"
+}
+
+func vmDescription(scvmmMachine *infrav1.ScvmmMachine) string {
+	description := ""
+	if scvmmMachine.Spec.VMOptions != nil {
+		description = scvmmMachine.Spec.VMOptions.Description
+	}
+	tag := ownerTag(scvmmMachine)
+	if tag == "" {
+		return description
+	}
+	if description == "" {
+		return tag
+	}
+	if strings.Contains(description, ownerMarker(scvmmMachine)) {
+		return description
+	}
+	// Own line below the existing text, CRLF because SCVMM shows the description in a Windows text box
+	return description + "\r\n" + tag
+}
+
+// Look in SCVMM for a VM that was created for this ScvmmMachine. Returns an empty result if there is none.
+func (r *ScvmmMachineReconciler) findOwnedVM(ctx context.Context, scvmmMachine *infrav1.ScvmmMachine) (VMResult, error) {
+	log := ctrl.LoggerFrom(ctx)
+	marker := ownerMarker(scvmmMachine)
+	if marker == "" {
+		return VMResult{}, nil
+	}
+	vm, err := sendWinrmCommand(log, scvmmMachine.Spec.ProviderRef, "FindVMByOwner -VMName '%s' -Marker '%s'",
+		escapeSingleQuotes(scvmmMachine.Spec.VMName),
+		escapeSingleQuotes(marker))
+	if err != nil {
+		return VMResult{}, errors.Wrap(err, "failed to find existing vm")
+	}
+	return vm, nil
+}
+
+// Remember the VM that SCVMM returned in the machine
+func recordVM(scvmmMachine *infrav1.ScvmmMachine, vm VMResult) {
+	if scvmmMachine.Spec.ProviderID == "" {
+		scvmmMachine.Spec.ProviderID = "scvmm://" + string(scvmmMachine.UID)
+	}
+	scvmmMachine.Spec.Id = vm.Id
+	scvmmMachine.Status.VMStatus = vm.Status
+	scvmmMachine.Status.BiosGuid = vm.BiosGuid
+	scvmmMachine.Status.CreationTime = vm.CreationTime
+	scvmmMachine.Status.ModifiedTime = vm.ModifiedTime
+}
+
 func (r *ScvmmMachineReconciler) setVMName(ctx context.Context, scvmmMachine *infrav1.ScvmmMachine) (ctrl.Result, error) {
 	spec := scvmmMachine.Spec
 	vmName := spec.VMName
@@ -451,7 +530,12 @@ func (r *ScvmmMachineReconciler) createVM(ctx context.Context, scvmmMachine *inf
 	if err != nil {
 		return r.patchReasonCondition(ctx, scvmmMachine, 0, errors.Wrap(err, "Failed to serialize disks"), VmCreated, VmFailedReason, "Failed to create vm")
 	}
-	optionsjson, err := json.Marshal(spec.VMOptions)
+	options := infrav1.VmOptions{}
+	if spec.VMOptions != nil {
+		options = *spec.VMOptions
+	}
+	options.Description = vmDescription(scvmmMachine)
+	optionsjson, err := json.Marshal(options)
 	if err != nil {
 		return r.patchReasonCondition(ctx, scvmmMachine, 0, errors.Wrap(err, "Failed to serialize vmoptions"), VmCreated, VmFailedReason, "Failed to create vm")
 	}
@@ -506,14 +590,7 @@ func (r *ScvmmMachineReconciler) createVM(ctx context.Context, scvmmMachine *inf
 
 	log.V(1).Info("Fill in status")
 	scvmmMachine.Spec.VMName = vmName
-	if scvmmMachine.Spec.ProviderID == "" {
-		scvmmMachine.Spec.ProviderID = "scvmm://" + string(scvmmMachine.UID)
-	}
-	scvmmMachine.Spec.Id = vm.Id
-	scvmmMachine.Status.VMStatus = vm.Status
-	scvmmMachine.Status.BiosGuid = vm.BiosGuid
-	scvmmMachine.Status.CreationTime = vm.CreationTime
-	scvmmMachine.Status.ModifiedTime = vm.ModifiedTime
+	recordVM(scvmmMachine, vm)
 	return r.patchReasonCondition(ctx, scvmmMachine, 10, nil, VmCreated, VmCreatingReason, "Creating VM %s", vmName)
 }
 
