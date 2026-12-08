@@ -282,6 +282,20 @@ func (r *ScvmmMachineReconciler) deleteIPAddressClaims(ctx context.Context, scvm
 	return nil
 }
 
+// Whether the addresses that must come from IPAddressClaims are there, so the VM can be created.
+// Addresses from SCVMM static ip pools are only known after the VM exists, so they are not waited for.
+func hasAllClaimedIPAddresses(networking *infrav1.Networking) bool {
+	for _, device := range networking.Devices {
+		if len(device.AddressesFromPools) == 0 {
+			continue
+		}
+		if !hasAllIPAddresses(&infrav1.Networking{Devices: []infrav1.NetworkDevice{device}}) {
+			return false
+		}
+	}
+	return true
+}
+
 func hasAllIPAddresses(networking *infrav1.Networking) bool {
 	for _, device := range networking.Devices {
 		if device.Gateway == "" {
