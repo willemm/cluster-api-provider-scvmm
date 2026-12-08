@@ -292,7 +292,7 @@ func (r *ScvmmMachineReconciler) reconcileNormal(ctx context.Context, cluster *c
 		if err := r.reconcileIPAddressClaims(ctx, scvmmMachine); err != nil {
 			return ctrl.Result{}, err
 		}
-		if !hasAllIPAddresses(scvmmMachine.Spec.Networking) {
+		if !hasAllClaimedIPAddresses(scvmmMachine.Spec.Networking) {
 			return r.patchReasonCondition(ctx, scvmmMachine, 0, nil, VmCreated, WaitingForIPAddressReason, "")
 		}
 		ciPath := ""
