@@ -59,7 +59,7 @@ stages:
 - ${{ if ne(variables['Build.Reason'], 'PullRequest') }}:
   - template: pipelines/build/docker-build-deploy.yml@templatesRepo
     parameters:
-      argocdName: capi-infrastructure-scvmm-test
+      argocdName: capi-infrastructure-scvmm
       argocdClusters: [ capitest ]
       gitopsBranch: so
       buildTests:
