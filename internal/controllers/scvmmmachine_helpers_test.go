@@ -598,27 +598,6 @@ func TestReconcileDoesNotCreateVMWhenLookupFails(t *testing.T) {
 	g.Expect(machine.Spec.Id).To(BeEmpty())
 }
 
-func TestHasAllClaimedIPAddresses(t *testing.T) {
-	g := NewWithT(t)
-	poolRef := []corev1.TypedLocalObjectReference{{Name: "pool"}}
-	networking := func(devs ...infrav1.NetworkDevice) *infrav1.Networking {
-		return &infrav1.Networking{Devices: devs}
-	}
-
-	g.Expect(hasAllClaimedIPAddresses(networking())).To(BeTrue())
-	g.Expect(hasAllClaimedIPAddresses(networking(infrav1.NetworkDevice{StaticIPAddressPools: []string{"scvmm-pool"}}))).To(BeTrue(),
-		"static ip pool addresses are assigned by SCVMM after the VM is created")
-	g.Expect(hasAllClaimedIPAddresses(networking(infrav1.NetworkDevice{AddressesFromPools: poolRef}))).To(BeFalse())
-	g.Expect(hasAllClaimedIPAddresses(networking(
-		infrav1.NetworkDevice{StaticIPAddressPools: []string{"scvmm-pool"}},
-		infrav1.NetworkDevice{AddressesFromPools: poolRef, Gateway: "10.0.0.1"},
-	))).To(BeFalse(), "a claim without address")
-	g.Expect(hasAllClaimedIPAddresses(networking(
-		infrav1.NetworkDevice{StaticIPAddressPools: []string{"scvmm-pool"}},
-		infrav1.NetworkDevice{AddressesFromPools: poolRef, Gateway: "10.0.0.1", IPAddresses: []string{"10.0.0.5/24"}},
-	))).To(BeTrue())
-}
-
 func TestReconcileCreatesVMWithStaticIPAddressPool(t *testing.T) {
 	g := NewWithT(t)
 	m := newCreatableMachine("")

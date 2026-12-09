@@ -58,7 +58,7 @@ const (
 // .spec.networking.devices.addressFromPools have corresponding IPAddressClaims.
 // If claims are fulfilled, it also fills those in in the spec
 // TODO: Use the status to store fulfilled claims instead of amending the spec
-func (r *ScvmmMachineReconciler) reconcileIPAddressClaims(ctx context.Context, scvmmMachine *infrav1.ScvmmMachine) error {
+func (r *ScvmmMachineReconciler) reconcileIPAddressClaims(ctx context.Context, scvmmMachine *infrav1.ScvmmMachine) (bool, error) {
 	totalClaims, claimsCreated := 0, 0
 	claimsFulfilled := 0
 	log := ctrl.LoggerFrom(ctx)
@@ -84,7 +84,7 @@ func (r *ScvmmMachineReconciler) reconcileIPAddressClaims(ctx context.Context, s
 
 			err := r.Client.Get(loopctx, ipAddrClaimKey, ipAddrClaim)
 			if err != nil && !apierrors.IsNotFound(err) {
-				return errors.Wrapf(err, "failed to get IPAddressClaim %s", klog.KRef(ipAddrClaimKey.Namespace, ipAddrClaimKey.Name))
+				return false, errors.Wrapf(err, "failed to get IPAddressClaim %s", klog.KRef(ipAddrClaimKey.Namespace, ipAddrClaimKey.Name))
 			}
 			ipAddrClaim, created, err := createOrPatchIPAddressClaim(loopctx, r.Client, scvmmMachine, ipAddrClaimName, poolRef)
 			if err != nil {
@@ -141,7 +141,7 @@ func (r *ScvmmMachineReconciler) reconcileIPAddressClaims(ctx context.Context, s
 			Reason:  IPAddressClaimNotFoundReason,
 			Message: aggregatedErr.Error(),
 		})
-		return aggregatedErr
+		return false, aggregatedErr
 	}
 
 	if len(claims) == totalClaims {
@@ -150,7 +150,7 @@ func (r *ScvmmMachineReconciler) reconcileIPAddressClaims(ctx context.Context, s
 			scvmmMachine,
 			IPAddressClaimed,
 		)
-		return nil
+		return true, nil
 	}
 
 	// Fallback logic to calculate the state of the IPAddressClaimed condition
@@ -162,6 +162,7 @@ func (r *ScvmmMachineReconciler) reconcileIPAddressClaims(ctx context.Context, s
 			Reason:  IPAddressClaimed,
 			Message: "Claims finished",
 		})
+		return true, nil
 	case claimsFulfilled < totalClaims && claimsCreated > 0:
 		conditions.Set(scvmmMachine, metav1.Condition{
 			Status: metav1.ConditionFalse,
@@ -183,7 +184,7 @@ func (r *ScvmmMachineReconciler) reconcileIPAddressClaims(ctx context.Context, s
 				totalClaims),
 		})
 	}
-	return nil
+	return false, nil
 }
 
 // createOrPatchIPAddressClaim creates/patches an IPAddressClaim object for a device requesting an address
@@ -280,20 +281,6 @@ func (r *ScvmmMachineReconciler) deleteIPAddressClaims(ctx context.Context, scvm
 		}
 	}
 	return nil
-}
-
-// Whether the addresses that must come from IPAddressClaims are there, so the VM can be created.
-// Addresses from SCVMM static ip pools are only known after the VM exists, so they are not waited for.
-func hasAllClaimedIPAddresses(networking *infrav1.Networking) bool {
-	for _, device := range networking.Devices {
-		if len(device.AddressesFromPools) == 0 {
-			continue
-		}
-		if !hasAllIPAddresses(&infrav1.Networking{Devices: []infrav1.NetworkDevice{device}}) {
-			return false
-		}
-	}
-	return true
 }
 
 func hasAllIPAddresses(networking *infrav1.Networking) bool {

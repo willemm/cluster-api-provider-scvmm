@@ -289,14 +289,15 @@ func (r *ScvmmMachineReconciler) reconcileNormal(ctx context.Context, cluster *c
 			recordVM(scvmmMachine, existing)
 			return r.patchReasonCondition(ctx, scvmmMachine, 10, nil, VmCreated, VmCreatingReason, "Adopted existing VM %s", scvmmMachine.Spec.VMName)
 		}
-		if err := r.reconcileIPAddressClaims(ctx, scvmmMachine); err != nil {
-			return ctrl.Result{}, err
-		}
-		if !hasAllClaimedIPAddresses(scvmmMachine.Spec.Networking) {
-			return r.patchReasonCondition(ctx, scvmmMachine, 0, nil, VmCreated, WaitingForIPAddressReason, "")
-		}
 		ciPath := ""
 		if vmNeedsCloudInit("", scvmmMachine, VMResult{}) {
+			done, err := r.reconcileIPAddressClaims(ctx, scvmmMachine)
+			if err != nil {
+				return ctrl.Result{}, err
+			}
+			if !done {
+				return r.patchReasonCondition(ctx, scvmmMachine, 0, nil, VmCreated, WaitingForIPAddressReason, "")
+			}
 			log.V(1).Info("Get provider")
 			provider, err := getProvider(scvmmMachine.Spec.ProviderRef)
 			if err != nil {
@@ -324,7 +325,7 @@ func (r *ScvmmMachineReconciler) reconcileNormal(ctx context.Context, cluster *c
 	}
 
 	// Create IPAddressClaims after we create the VM because we need vm name
-	if err := r.reconcileIPAddressClaims(ctx, scvmmMachine); err != nil {
+	if _, err := r.reconcileIPAddressClaims(ctx, scvmmMachine); err != nil {
 		return ctrl.Result{}, err
 	}
 

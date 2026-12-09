@@ -135,7 +135,7 @@ func TestReconcileIPAddressClaims(t *testing.T) {
 		r := &ScvmmMachineReconciler{Client: c}
 		machine := newIPAMMachine("pool-a")
 
-		g.Expect(r.reconcileIPAddressClaims(ctx, machine)).To(Succeed())
+		g.Expect(r.reconcileIPAddressClaims(ctx, machine)).To(Equal(false))
 
 		g.Expect(c.Get(ctx, client.ObjectKey{Namespace: "default", Name: "machine-1-0-0"}, &ipamv1.IPAddressClaim{})).To(Succeed())
 		g.Expect(machine.Spec.Networking.Devices[0].IPAddresses).To(BeEmpty())
@@ -156,7 +156,7 @@ func TestReconcileIPAddressClaims(t *testing.T) {
 		r := &ScvmmMachineReconciler{Client: c}
 		machine := newIPAMMachine("pool-a", "pool-b")
 
-		g.Expect(r.reconcileIPAddressClaims(ctx, machine)).To(Succeed())
+		g.Expect(r.reconcileIPAddressClaims(ctx, machine)).To(Equal(true))
 
 		dev := machine.Spec.Networking.Devices[0]
 		g.Expect(dev.IPAddresses).To(Equal([]string{"10.0.0.5/24", "10.0.0.6/24"}))
@@ -177,7 +177,7 @@ func TestReconcileIPAddressClaims(t *testing.T) {
 		r := &ScvmmMachineReconciler{Client: c}
 		machine := newIPAMMachine("pool-a", "pool-b")
 
-		g.Expect(r.reconcileIPAddressClaims(ctx, machine)).To(Succeed())
+		g.Expect(r.reconcileIPAddressClaims(ctx, machine)).To(Equal(false))
 
 		cond := conditions.Get(machine, IPAddressClaimed)
 		g.Expect(cond).NotTo(BeNil())
@@ -196,7 +196,7 @@ func TestReconcileIPAddressClaims(t *testing.T) {
 		r := &ScvmmMachineReconciler{Client: c}
 		machine := newIPAMMachine("pool-a", "pool-b")
 
-		err := r.reconcileIPAddressClaims(ctx, machine)
+		_, err := r.reconcileIPAddressClaims(ctx, machine)
 		g.Expect(err).To(MatchError(ContainSubstring("Different gateways")))
 		g.Expect(conditions.Get(machine, IPAddressClaimed).Status).To(Equal(metav1.ConditionFalse))
 	})
@@ -206,7 +206,8 @@ func TestReconcileIPAddressClaims(t *testing.T) {
 		c := newFakeClient(newFulfilledClaim("machine-1-0-0", "gone"))
 		r := &ScvmmMachineReconciler{Client: c}
 
-		g.Expect(r.reconcileIPAddressClaims(ctx, newIPAMMachine("pool-a"))).NotTo(Succeed())
+		_, err := r.reconcileIPAddressClaims(ctx, newIPAMMachine("pool-a"))
+		g.Expect(err).NotTo(Succeed())
 	})
 }
 
