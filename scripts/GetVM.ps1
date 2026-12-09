@@ -1,6 +1,6 @@
 param($id)
 try {
-  $vm = Get-SCVirtualMachine -ID $id -ErrorAction SilentlyContinue
+  $vm = Get-SCVirtualMachine | Where-Object ID -eq $id
   if (-not $vm) {
     return @{ Message = "VM with id $($id) not found" } | convertto-json
   }

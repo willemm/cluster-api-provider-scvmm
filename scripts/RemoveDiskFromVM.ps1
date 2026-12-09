@@ -3,7 +3,7 @@ try {
   if (-not $id) {
     return (@{ Message = "No disk to remove" } | convertto-json)
   }
-  $vm = Get-SCVirtualMachine -ID $id -ErrorAction SilentlyContinue
+  $vm = Get-SCVirtualMachine | Where-Object ID -eq $id
   if (-not $vm) {
     return (@{ Message = "No disk to remove" } | convertto-json)
   }

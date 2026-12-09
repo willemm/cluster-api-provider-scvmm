@@ -3,7 +3,7 @@ try {
   if (-not $id) {
     return (@{ Message = "Removed" } | convertto-json)
   }
-  $vm = Get-SCVirtualMachine -ID $id -ErrorAction SilentlyContinue
+  $vm = Get-SCVirtualMachine | Where-Object ID -eq $id
   if (-not $vm) {
     return (@{ Message = "Removed" } | convertto-json)
   }
