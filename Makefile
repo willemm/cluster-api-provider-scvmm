@@ -60,10 +60,15 @@ manifests: controller-gen ## Generate WebhookConfiguration, ClusterRole and Cust
 # Generate CRD file (add labels to manifests, etc)
 .PHONY: chart
 chart: manifests $(KUSTOMIZE)
+	rm -r chart/
 	mkdir -p chart/crds chart/templates
 	cd config/manager && $(KUSTOMIZE) edit set image controller=${IMG}
-	$(KUSTOMIZE) build config/crd > chart/crds/scvmm-crds.yaml
-	$(KUSTOMIZE) build config/default > chart/templates/scvmm-install.yaml
+	$(KUSTOMIZE) build config/crd | yq --no-doc --split-exp '"chart/crds/" + .metadata.name + ".yaml"'
+	$(KUSTOMIZE) build config/default | yq --no-doc --split-exp '"chart/templates/" + (.kind | downcase) + "." + .metadata.name + ".yaml"'
+	rm chart/templates/namespace.*
+	echo "apiVersion: v2" > chart/Chart.yaml
+	echo "name: infrastructure-scvmm" >> chart/Chart.yaml
+	echo "version: ${RELEASE_TAG}" >> chart/Chart.yaml
 
 .PHONY: generate
 generate: controller-gen ## Generate code containing DeepCopy, DeepCopyInto, and DeepCopyObject method implementations.
